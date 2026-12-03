@@ -21,19 +21,19 @@ name = "EMAIL"
 crons = ["*/5 * * * *", "0 2 * * *", "* * * * *", "0 19 * * *", "0 14 * * SUN", "0 14 1 * *", "0 6 * * MON"]
 
 [vars]
-# Lipila: PRODUCTION https://blz.lipila.io (live key required in LIPILA_API_KEY secret)
-# sandbox https://api.lipila.dev — only for test deploys
+# Lipila (NOT USED for new payments — Lenco is the only active gateway).
+# Code retained + historical reconciliation + /webhooks/lipila; harmless.
 LIPILA_ENV = "production"
 LIPILA_BASE_URL = "https://blz.lipila.io"
 LIPILA_CALLBACK_URL = "https://dropoff-api.godfreymoseskalambo.workers.dev/webhooks/lipila"
-# Lenco v2 (alternative/fallback gateway). Secrets: LENCO_API_KEY,
-# LENCO_WEBHOOK_KEY (optional; defaults to SHA256 of API token).
+# Lenco v2 — LENCO IS THE ONLY ACTIVE GATEWAY (owner directive 2026-12-03).
+# Secrets: LENCO_API_KEY, LENCO_WEBHOOK_KEY (optional; defaults to SHA256 of API token).
 # Carpso Solutions ZMW account (till 1140680).
 LENCO_ENV = "production"
 LENCO_ACCOUNT_ID = "340916da-db43-40de-9426-49fa8e0e51e2"
-# auto = Lipila primary, Lenco fallback only on definitive Lipila 401/403.
-# lipila|lenco forces a single gateway. Never fallback on ambiguous timeout.
-# Lenco is top priority for now (owner confirmed 2026-11-24).
+# PAYMENT_GATEWAY kept for reporting; gateway.ts gatewayPreference() ALWAYS
+# returns 'lenco' for new collections + disbursements. No Lipila primary, no
+# Lipila fallback. `auto`/`lipila`/`lenco` passed by any caller are ignored.
 PAYMENT_GATEWAY = "lenco"
 # Business momo for ALL platform income (platform fees + processing fees).
 # Scheduled sweeps disburse accumulated income to this number. NEVER commit a
