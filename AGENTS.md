@@ -1750,14 +1750,3 @@ Dated engineering log of the fixes shipped 2026-11-18. Release train: 0.5.45+55 
 - iOS users can open the site in Safari and "Add to Home Screen" (PWA manifest, apple-touch-icon and iOS meta tags already in app/web/index.html).
 - No UptimeRobot API key available, so an equivalent runs on the Worker: cron `*/5 * * * *` calls `/health`, logs to D1 `uptime_checks` (migration 0069), and pushes/emails the owner on the first failure and every 6th consecutive failure (30 min).
 
-
-## 2026-12-03 â€” LENCO IS THE ONLY ACTIVE GATEWAY ("use lenco not lipila")
-
-- `workers/src/gateway.ts` `gatewayPreference()` now **always returns `'lenco'`**. Any `requested` value (including a caller-supplied `'lipila'`/`'auto'`) and any `PAYMENT_GATEWAY` value is ignored for NEW collections + disbursements. **No Lipila primary, no Lipila-auth fallback.** `collectWithGateway` â†’ `lencoCollect`, `transferWithGateway` â†’ `lencoTransfer`, period.
-- **Lipila is NOT deleted**: `lipila.ts`, `lipilaCollect`, `lipilaDisburse`, `lipilaStatusDetail`, `lipilaDisburseStatusDetail`, `POST /webhooks/lipila`, `lipila_logs`, `LIPILA_*`, `/admin/lipila/diagnose`, `Gateway='lipila'`, and historical `payments.gateway='lipila'` / `payouts.gateway='lipila'` reconciliation via `collectionStatus`/`transferStatus` all remain so historical rows still settle and the change is reversible. Nothing new routes to Lipila.
-- `PAYMENT_GATEWAY=lenco` kept for reporting; `wrangler.toml` comments corrected. `GatewayPreference` type unchanged for call-site compatibility.
-- Fee model unchanged: processing fee = DropOff cut (1% + K0.98, min K4.98) + gateway fee; **Lenco mobile money 1%** (`LENCO_COLLECTION_PCT`, `lencoCollectionFee`). (The Lipila K2.50 branch in `collectionFees(...,'lipila')` only prices historical Lipila payments.)
-- **Tests:** `test/gateway.test.ts` rewritten â€” "uses Lenco only, never Lipila even with auto + requested lipila", "requested lipila ignored", "Lenco 503 returned as failed Lenco, never retried on Lipila", + original "uses Lenco directly when explicitly requested". **tsc clean, 48 passed / 4 skipped.**
-- Supersedes the earlier "Lenco top priority, Lipila code remains intact" + "automatic Lipila-401â†’Lenco fallback" (2026-11-24) stance.
-- **Not deployed** â€” `wrangler deploy` pending owner go-ahead.
-

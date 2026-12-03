@@ -39,7 +39,7 @@ export interface Env {
   LENCO_API_KEY?: string;                     // secret
   LENCO_WEBHOOK_KEY?: string;                 // SHA256(API token), or explicit webhook hash key
   LENCO_ACCOUNT_ID?: string;                  // 36-char Carpso Solutions account UUID
-  PAYMENT_GATEWAY?: string;                   // 'lenco' (only active gateway); value is no longer used to route NEW payments
+  PAYMENT_GATEWAY?: string;                   // auto (default) | lipila | lenco
   BACKUPS?: R2Bucket;                         // daily app-data exports land here (optional)
   APPLE_TEAM_ID?: string;                     // set to your Apple Team ID to enable universal links
   ANDROID_CERT_SHA256_EXTRA?: string;         // extra App Links fingerprints (Play App Signing key), comma separated

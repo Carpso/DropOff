@@ -1,18 +1,9 @@
-// Unified server-side payment gateway selection. LENCO IS THE ONLY ACTIVE
-// GATEWAY (owner directive 2026-12-03: "use lenco not lipila"). Every
-// collection and disbursement goes through Lenco. There is NO Lipila primary
-// and NO Lipila auth-fallback. Timeouts/5xx are ambiguous and never trigger a
-// second provider, so a payment can never double-charge.
-//
-// Lipila is intentionally NOT deleted: `lipila.ts`, `lipilaCollect`,
-// `lipilaDisburse`, `lipilaStatusDetail`, `lipilaDisburseStatusDetail`,
-// `POST /webhooks/lipila`, `lipila_logs`, `LIPILA_*`, `/admin/lipila/diagnose`
-// and historical `payments.gateway='lipila'` / `payouts.gateway='lipila'`
-// reconciliation via `collectionStatus`/`transferStatus` all remain so
-// historical rows still settle and the change is reversible. Nothing NEW is
-// routed to Lipila.
+// Unified server-side payment gateway selection. Lipila stays primary; Lenco
+// is an explicit alternative and an automatic fallback only after Lipila
+// definitively rejects authentication (401/403). Timeouts/5xx are ambiguous,
+// so they NEVER trigger a second provider and can never double-charge.
 import {
-  lipilaStatusDetail, lipilaDisburseStatusDetail,
+  lipilaCollect, lipilaDisburse, lipilaStatusDetail, lipilaDisburseStatusDetail,
   lipilaApiKey, type Env,
 } from './lipila';
 import {
@@ -40,21 +31,34 @@ export interface GatewayStatus {
   fee?: number;
 }
 
-/** Lenco is the only active money-movement gateway. Any `requested` value
- *  (including a caller-supplied `'lipila'` or `'auto'`) and any `PAYMENT_GATEWAY`
- *  value is ignored for NEW payments — see header. `env` kept for signature
- *  compatibility. */
-export function gatewayPreference(_env: Env, _requested?: unknown): GatewayPreference {
-  return 'lenco';
+export function gatewayPreference(env: Env, requested?: unknown): GatewayPreference {
+  const raw = String(requested ?? env.PAYMENT_GATEWAY ?? 'auto').toLowerCase();
+  return raw === 'lenco' || raw === 'lipila' ? raw : 'auto';
 }
 
 export function gatewayConfigured(env: Env, gateway: Gateway): boolean {
   return gateway === 'lenco' ? lencoConfigured(env) : !!lipilaApiKey(env);
 }
 
-// Constructed GatewayInit for a Lenco result. (Lipila results are still read
-// for historical reconciliation via `collectionStatus` / `transferStatus`, but
-// no NEW Lipila result is produced.)
+/** Definitive rejection only. A duplicate-reference 400, rate limit, timeout,
+ *  circuit open or 5xx is not proof that no prompt/transfer exists. */
+function shouldFallback(env: Env, init: GatewayInit): boolean {
+  return !init.ok && init.gateway === 'lipila'
+    && (init.status === 401 || init.status === 403)
+    && lencoConfigured(env);
+}
+
+function fromLipila(init: Awaited<ReturnType<typeof lipilaCollect>>, reference: string): GatewayInit {
+  return {
+    ok: init.ok,
+    gateway: 'lipila',
+    reference,
+    providerReference: init.lipilaReference,
+    raw: init.raw,
+    status: init.status,
+  };
+}
+
 function fromLenco(init: Awaited<ReturnType<typeof lencoCollect>>, reference: string): GatewayInit {
   return {
     ok: init.ok,
@@ -75,13 +79,14 @@ export async function collectWithGateway(
   note: string,
   email?: string,
 ): Promise<GatewayInit> {
-  // `requested`/`email` retained for signature compatibility; Lenco is the only
-  // active collection gateway. `email` is not forwarded (Lenco momo does not
-  // need it).
-  void requested;
-  void email;
-  gatewayPreference(env, requested);
-  return fromLenco(await lencoCollect(env, phone, amount, reference, note), reference);
+  const pref = gatewayPreference(env, requested);
+  if (pref === 'lenco') return fromLenco(await lencoCollect(env, phone, amount, reference, note), reference);
+  const lipila = fromLipila(await lipilaCollect(env, phone, amount, reference, note, email), reference);
+  if (shouldFallback(env, lipila)) {
+    console.warn(JSON.stringify({ where: 'gateway', event: 'lipila_auth_fallback', reference, status: lipila.status }));
+    return fromLenco(await lencoCollect(env, phone, amount, reference, note), reference);
+  }
+  return lipila;
 }
 
 export async function transferWithGateway(
@@ -92,9 +97,14 @@ export async function transferWithGateway(
   reference: string,
   note: string,
 ): Promise<GatewayInit> {
-  void requested;
-  gatewayPreference(env, requested);
-  return fromLenco(await lencoTransfer(env, phone, amount, reference, note), reference);
+  const pref = gatewayPreference(env, requested);
+  if (pref === 'lenco') return fromLenco(await lencoTransfer(env, phone, amount, reference, note), reference);
+  const lipila = fromLipila(await lipilaDisburse(env, phone, amount, reference, note), reference);
+  if (shouldFallback(env, lipila)) {
+    console.warn(JSON.stringify({ where: 'gateway', event: 'lipila_auth_fallback_transfer', reference, status: lipila.status }));
+    return fromLenco(await lencoTransfer(env, phone, amount, reference, note), reference);
+  }
+  return lipila;
 }
 
 export async function collectionStatus(env: Env, gateway: Gateway, reference: string): Promise<GatewayStatus> {
