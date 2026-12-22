@@ -1,5 +1,25 @@
 # AGENTS.md — DropOff repo guide for coding agents
 
+## 2026-12-22 (sixty-sixth pass) — Lenco-only gateway deployed
+
+- **Deploy (owner go-ahead):** `npx wrangler deploy` shipped the 2026-12-03
+  Lenco-only change (`d464a9f`). New live version
+  `ed3a94b0-3857-4b7d-868b-ca2873ef5154`, replacing `ef91023f…` (2026-11-28).
+  No migrations were pending (no `workers/migrations/` changes since that
+  deploy; wrangler's `d1_migrations` list still shows 0075–0091 because they
+  were applied via `--file`, which does not update tracking). All triggers
+  redeployed as configured: `api.carpsosolutions.store` custom domain,
+  `dropoff.carpsosolutions.store/{track,t,auth,.well-known}` routes, all
+  seven crons, `workers_dev`.
+- **Verified live:** both api hosts `/health` 200, custom `/plans` (4 plans)
+  + `/app/version` (latest 0.6.4) 200, track bridge still reaches the Worker
+  (bogus token → `not found`), domain map unchanged (api. → dropoff-api,
+  api.disciplinedtrader. → DT), DT `/api/health` still 200. From now on NEW
+  collections + disbursements go to Lenco only; Lipila rows remain for
+  historical reconciliation only (see Dec 3 entry below).
+- **Checks:** `tsc --noEmit` clean, worker vitest **48 passed / 4 skipped**,
+  `flutter analyze` back to the 6 known warnings/infos (no app change).
+
 ## 2026-12-22 (sixty-fifth pass) — api.carpsosolutions.store stolen by Disciplined Trader; restored
 
 - **Incident (owner: "fix api health its down"):** `GET
@@ -10,8 +30,8 @@
   `custom_domain` route and its deploy (~2026-12-21) took the hostname over —
   `api.carpsosolutions.store/api/health` answered DT's `{status:"ok",…}`.
   The Worker itself was never down; only the custom-domain binding was.
-- **Fix (no code deploy — live version stays `ef91023f…`, Lenco-only gateway
-  change still undeployed):** attached `api.disciplinedtrader.carpsosolutions.store`
+- **Fix (domain-only at first — live version stayed `ef91023f…`; Lenco-only
+  gateway deployed later the same day, see sixty-sixth pass):** attached `api.disciplinedtrader.carpsosolutions.store`
   → `disciplined-trader-api`, deleted DT's claim on `api.…`, attached
   `api.carpsosolutions.store` → `dropoff-api` (Workers Domains API, same
   `zone_id`/cert slot). Verified: custom `/health` + `/plans` + `/app/version`
@@ -1792,5 +1812,5 @@ Dated engineering log of the fixes shipped 2026-11-18. Release train: 0.5.45+55 
 - Fee model unchanged: processing fee = DropOff cut (1% + K0.98, min K4.98) + gateway fee; **Lenco mobile money 1%** (`LENCO_COLLECTION_PCT`, `lencoCollectionFee`). (The Lipila K2.50 branch in `collectionFees(...,'lipila')` only prices historical Lipila payments.)
 - **Tests:** `test/gateway.test.ts` rewritten â€” "uses Lenco only, never Lipila even with auto + requested lipila", "requested lipila ignored", "Lenco 503 returned as failed Lenco, never retried on Lipila", + original "uses Lenco directly when explicitly requested". **tsc clean, 48 passed / 4 skipped.**
 - Supersedes the earlier "Lenco top priority, Lipila code remains intact" + "automatic Lipila-401â†’Lenco fallback" (2026-11-24) stance.
-- **Not deployed** â€” `wrangler deploy` pending owner go-ahead.
+- **Deployed 2026-12-22** (owner go-ahead, sixty-sixth pass): worker `ed3a94b0-3857-4b7d-868b-ca2873ef5154`.
 
