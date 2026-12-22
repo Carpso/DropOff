@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
@@ -6,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../data/map_services.dart';
 import '../data/saved_places.dart';
+import '../data/tracker_motion.dart';
 import '../ui/app_theme.dart';
 import '../widgets/rider_map.dart';
 import '../ui/app_spinner.dart';
@@ -74,9 +76,12 @@ class InAppNavigatorScreen extends StatefulWidget {
   State<InAppNavigatorScreen> createState() => _InAppNavigatorScreenState();
 }
 
-class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> {
+class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> with WidgetsBindingObserver {
   LatLng? _me;
   double _speedKmh = 0;
+  double? _gpsHeadingDeg; // last trusted GPS heading
+  double _riderHeading = 0; // smoothed heading for the vehicle nose
+  DateTime? _lastFixAt;
   LatLng _destPos = const LatLng(0, 0);
   String _destLabel = '';
   RouteResult? _route;
@@ -113,8 +118,15 @@ class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> {
     unawaited(_setupTts());
     _destPos = LatLng(widget.destLat, widget.destLng);
     _destLabel = widget.label;
+    WidgetsBinding.instance.addObserver(this);
     _fix();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) { if (_me == null) _fix(); });
+    // Watchdog: a dead or paused GPS stream used to freeze the map forever
+    // once the first fix landed (_me != null). Now a fix older than 15 s is
+    // re-requested, and the stream is restarted if it stopped delivering.
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      final last = _lastFixAt;
+      if (last == null || DateTime.now().difference(last).inSeconds >= 15) _fix();
+    });
     _startGuidance();
     StepSounds.load().then((_) async {
       if (!mounted) return;
@@ -124,8 +136,22 @@ class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> {
     SavedPlaces.load().then((list) { if (mounted) setState(() => _saved = list); });
   }
 
+  /// Screen-off / Doze / a permission granted in Settings while navigating:
+  /// restart the stream on resume (the queue screen already does this; the
+  /// navigator used to stay frozen at its last fix for the whole session).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final last = _lastFixAt;
+    if (last == null || DateTime.now().difference(last).inSeconds >= 15) {
+      _startGuidance();
+      _fix();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _guidanceSub?.cancel();
     _searchDebounce?.cancel();
@@ -147,22 +173,44 @@ class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> {
     } catch (_) {/* guidance still works visually */}
   }
 
-  /// 1-second GPS stream — the old 10 s one-shot fix skipped the "turn now"
-  /// cue entirely at riding speed (a rider covered ~110 m between samples).
+  /// 1-second GPS stream. On Android a plain [LocationSettings] silently
+  /// falls back to the fused provider's 5 s interval, so the "1 s" stream was
+  /// really 5 s (frozen pin, then a jump). [AndroidSettings] with an explicit
+  /// interval makes it actually 1 Hz; other platforms keep plain settings.
   void _startGuidance() {
-    _guidanceSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
-    ).listen((pos) {
+    unawaited(_guidanceSub?.cancel());
+    final settings = Platform.isAndroid
+        ? AndroidSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 2,
+            intervalDuration: const Duration(seconds: 1),
+          )
+        : const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5);
+    _guidanceSub = Geolocator.getPositionStream(locationSettings: settings).listen((pos) {
       if (!mounted) return;
+      _lastFixAt = DateTime.now();
       final me = LatLng(pos.latitude, pos.longitude);
       final kmh = (pos.speed * 3.6);
       final display = kmh < 2.0 ? 0.0 : kmh;
-      setState(() { _me = me; _speedKmh = display.clamp(0.0, 200.0); });
+      if (pos.heading >= 0) _gpsHeadingDeg = pos.heading;
+      // Trust GPS heading only while moving; otherwise hold the last one.
+      _riderHeading = gpsHeadingOrFallback(
+        gpsHeadingDeg: _gpsHeadingDeg,
+        speedKmh: display,
+        fallback: _riderHeading,
+      );
+      setState(() { _me = me; _speedKmh = display.clamp(0.0, 200.0); _error = ''; });
       final moved = _lastRouteFix == null ||
           const Distance().as(LengthUnit.Meter, _lastRouteFix!, me) > 150;
       if (_route == null || moved) unawaited(_refreshRoute());
       unawaited(_speakNextCue());
-    }, onError: (_) {/* the 10 s watchdog and displayed error handle this */});
+    }, onError: (Object e) {
+      // Never swallow: say it, and restart the stream so the map recovers.
+      if (mounted) setState(() => _error = 'Lost GPS signal — retrying. Keep Location on.');
+      Future<void>.delayed(const Duration(seconds: 3), () {
+        if (mounted) _startGuidance();
+      });
+    });
   }
 
   LatLng get _dest => _destPos;
@@ -506,6 +554,10 @@ class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> {
           pickup: _dest,
           pickupIsDepot: widget.destIsDepot,
           rider: me,
+          // Only once a real GPS heading exists - otherwise the marker keeps
+          // following the road segment, which is better than pointing north.
+          riderHeadingDeg: _gpsHeadingDeg == null ? null : _riderHeading,
+          speedKmh: _speedKmh,
           route: displayLine,
           routeIsStraightLine: isStraight,
           alternativeRoutes: altRoutes,
@@ -553,6 +605,29 @@ class _InAppNavigatorScreenState extends State<InAppNavigatorScreen> {
           child: SafeArea(
             top: false,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // Location problems (_fix): shown here, full-width, so a denied
+              // permission or switched-off GPS is never a silent dead map.
+              if (_error.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.amber),
+                  ),
+                  child: Row(children: [
+                    const SizedBox(
+                      width: 36,
+                      child: Icon(Icons.location_off, color: AppColors.amber, size: 20),
+                    ),
+                    Expanded(
+                      child: Text(_error,
+                          softWrap: true,
+                          style: const TextStyle(color: AppColors.ink, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.3)),
+                    ),
+                  ]),
+                ),
               // ROUTE CARD - distance, ETA and a way into the step list. This
               // existed in an older build and was dropped, leaving the labels
               // computed but never rendered. Bigger + green-headed now

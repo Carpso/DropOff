@@ -12,6 +12,7 @@ import 'package:vector_map_tiles/vector_map_tiles.dart';
 import '../data/map_assets_cache.dart';
 import '../data/map_tile_sources.dart';
 import '../data/route_arrows.dart';
+import '../data/tracker_motion.dart';
 import '../data/dropoff_api.dart';
 import '../services/crash_reporting.dart';
 import '../ui/app_theme.dart';
@@ -61,6 +62,18 @@ class RiderMap extends StatefulWidget {
   /// rider all see the SAME branded marker.
   final String vehicleClass;
 
+  /// Optional compass heading (0-360) of the rider - the GPS/route direction.
+  /// When null the marker keeps deriving it from the road segment.
+  final double? riderHeadingDeg;
+
+  /// True when the last rider fix is old: the vehicle fades so a stale pin
+  /// never looks as live as a fresh one.
+  final bool riderStale;
+
+  /// Current rider speed in km/h when known (navigator) - the follow camera
+  /// pulls back slightly at speed. Null when the caller has no speed.
+  final double? speedKmh;
+
   /// Human-readable names shown as labels on map pins.
   final String? senderName;
   final String? depotName;
@@ -89,6 +102,9 @@ class RiderMap extends StatefulWidget {
     this.frequentSavedLabels = const {},
     this.onSavedTap,
     this.vehicleClass = 'motorcycle',
+    this.riderHeadingDeg,
+    this.riderStale = false,
+    this.speedKmh,
     this.senderName,
     this.depotName,
     this.recipientName,
@@ -162,6 +178,23 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
   }
   final MapController _mapCtl = MapController();
 
+  // GLIDE (owner 2026-12-22 "the tracker doesn't move"): fixes arrive every
+  // few seconds, so the pin used to be frozen between them and teleport on the
+  // next one. The displayed rider point is now animated from the previous fix
+  // to the new one over a short glide, while the camera follows it smoothly.
+  late final AnimationController _glide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..addListener(_onGlideFrame);
+  LatLng? _glideFrom;
+  LatLng? _glideTo;
+  LatLng? _displayRider; // drawn rider point (animated); null = use widget.rider
+  DateTime? _lastFixAt;
+
+  /// Follow the rider with the camera until the user pans the map; the
+  /// recentre button turns following back on.
+  bool _following = true;
+
   // COMPASS (owner directive 2026-11-17: "I kept turning the phone in order
   // to track my north of the route direction"): a live needle badge that
   // always points at true north, tracking both the device heading and any
@@ -199,7 +232,23 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     _compassSub?.cancel();
+    _glide.dispose();
     super.dispose();
+  }
+
+  /// One animation frame: advance the drawn rider point and, while following,
+  /// the camera with it (zoom preserved - no more snapping through a ladder).
+  void _onGlideFrame() {
+    final from = _glideFrom, to = _glideTo;
+    if (from == null || to == null) return;
+    final point = lerpLatLng(from, to, _glide.value);
+    setState(() => _displayRider = point);
+    if (!_following) return;
+    try {
+      _mapCtl.move(point, _mapCtl.camera.zoom);
+    } catch (_) {
+      /* camera not ready - initialCameraFit takes over */
+    }
   }
 
   /// Needle angle in radians: the device's heading negated (heading 90 deg =
@@ -361,7 +410,7 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
   /// The rider on the map: the branded vehicle PLUS a heading arrow, so the
   /// map answers "which way is the rider going" at a glance (owner 2026-11-26).
   Widget _riderMarker() {
-    final heading = _routeHeading - _mapRotationDeg;
+    final heading = (widget.riderHeadingDeg ?? _routeHeading) - _mapRotationDeg;
     return SizedBox(
       width: 92,
       height: 92,
@@ -377,6 +426,7 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
           heading: heading,
           vehicle: widget.vehicleClass,
           size: 54,
+          stale: widget.riderStale,
         ),
       ]),
     );
@@ -410,6 +460,7 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
   void _recenterOnRider() {
     final me = widget.rider;
     if (me == null) return;
+    _following = true; // re-engage the follow camera (released by a pan)
     HapticFeedback.selectionClick();
     final target = widget.route?.isNotEmpty == true
         ? widget.route!.last
@@ -467,15 +518,46 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
   @override
   void didUpdateWidget(covariant RiderMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // SMART NAVIGATION (owner 2026-11-18): as the rider moves, follow the bike
-    // and zoom in nearer the destination - the map scales with the journey.
-    if (widget.rider == null || widget.rider == oldWidget.rider) return;
+    final next = widget.rider;
+    if (next == null) {
+      // Rider left the map: stop gliding and drop the animated point.
+      _glide.stop();
+      _glideFrom = _glideTo = _displayRider = null;
+      return;
+    }
+    if (next == oldWidget.rider) return;
+
+    // SMART NAVIGATION (owner 2026-11-18): follow the bike and zoom in nearer
+    // the destination. GLIDED now (owner 2026-12-22): a fix animates from the
+    // last drawn point instead of teleporting; a teleport-sized jump (stale pin
+    // coming back to life, or a re-opened map) snaps honestly.
+    final previous = _displayRider ?? oldWidget.rider;
+    final now = DateTime.now();
+    final gapMs = _lastFixAt == null ? 900 : now.difference(_lastFixAt!).inMilliseconds.clamp(150, 1500);
+    _lastFixAt = now;
+    if (shouldSnapRider(previous, next)) {
+      _glide.stop();
+      _glideFrom = _glideTo = null;
+      _displayRider = null; // draw the real fix verbatim (build follows anyway)
+      _followCamera(next);
+      return;
+    }
+    _glideFrom = previous;
+    _glideTo = next;
+    _glide
+      ..duration = Duration(milliseconds: gapMs)
+      ..forward(from: 0);
+  }
+
+  /// Move the camera onto [point] with the smooth, speed-aware zoom, but only
+  /// while following and only once the basemap is ready.
+  void _followCamera(LatLng point) {
+    if (!_following) return;
     final target = widget.route?.isNotEmpty == true ? widget.route!.last : (widget.pickup ?? widget.depot);
-    if (target == null) return;
-    final metres = const Distance().as(LengthUnit.Meter, widget.rider!, target);
-    final zoom = metres > 1000 ? 13.8 : metres > 400 ? 15.0 : metres > 120 ? 16.0 : 16.5;
+    final metres = target == null ? 200.0 : const Distance().as(LengthUnit.Meter, point, target);
+    final zoom = smoothZoomFor(metresToDest: metres, speedKmh: widget.speedKmh ?? 0);
     try {
-      _mapCtl.move(widget.rider!, zoom);
+      _mapCtl.move(point, zoom);
       if (_headingUp) _mapCtl.rotate(_headingDeg * math.pi / 180);
     } catch (_) {
       /* camera not ready yet - initialCameraFit takes over */
@@ -526,6 +608,12 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
               // Lusaka's city archive carries z16 detail; allow the camera to
               // reach it. Outside the city the basemap stops at z15.
               maxZoom: 16.5,
+              // A manual pan/zoom releases the camera from the rider; the
+              // recentre button re-engages it (owner 2026-12-22).
+              onPositionChanged: (camera, hasGesture) {
+                if (shouldFollowCamera(following: _following, hasGesture: hasGesture)) return;
+                if (hasGesture && _following) _following = false;
+              },
             ),
             children: [
               if (assets.hasBasemap)
@@ -642,7 +730,8 @@ class _RiderMapState extends State<RiderMap> with SingleTickerProviderStateMixin
                 ..._routeArrows(),
                 if (widget.rider != null)
                   Marker(
-                    point: widget.rider!,
+                    // The animated point while a fix glides in, else the fix.
+                    point: _displayRider ?? widget.rider!,
                     width: 96,
                     height: 96,
                     child: _riderMarker(),

@@ -142,6 +142,7 @@ class _RiderMapScreenState extends State<RiderMapScreen> {
           RiderMap(
             pickup: _pickup,
             rider: _rider,
+            riderStale: _stale,
             depot: _depot,
             route: _route?.points ??
                 ((_rider != null && _activeDest != null && !_ended) ? [_rider!, _activeDest!] : null),

@@ -2656,8 +2656,7 @@ class _JobSearchCardState extends State<_JobSearchCard> {
       if (!mounted) return;
       setState(() => _error = 'Could not reach the server. Try again.');
     } finally {
-      if (!mounted) return;
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -2805,7 +2804,7 @@ class _ClearAutoCreatedCardState extends State<_ClearAutoCreatedCard> {
       _busy = false;
       if (res.ok) {
         _clearedCount = res.body['cleared'] as int?;
-        AppToast.show(context, 'Cleared ${_clearedCount} unpaid counter-fare bookings.');
+        AppToast.show(context, 'Cleared $_clearedCount unpaid counter-fare bookings.');
       } else {
         AppToast.show(context, 'Could not clear fares: ${res.body['detail'] ?? res.error}');
       }
@@ -2834,7 +2833,7 @@ class _ClearAutoCreatedCardState extends State<_ClearAutoCreatedCard> {
               icon: _busy
                   ? const AppLogoSpinner(size: 16)
                   : const Icon(Icons.clean_hands, size: 16),
-              label: Text(_clearedCount == null ? 'Clear all unpaid fares' : 'Cleared ${_clearedCount} fare(s)'),
+              label: Text(_clearedCount == null ? 'Clear all unpaid fares' : 'Cleared $_clearedCount fare(s)'),
             ),
           ),
         ]),

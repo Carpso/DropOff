@@ -7473,7 +7473,8 @@ async function recordFailReason(env: Env, paymentId: number, reason?: string): P
   } catch { /* best-effort — never block settlement on reason bookkeeping */ }
 }
 
-async function settlePaymentSuccess(env: Env, paymentId: number, finalStatus: string): Promise<void> {  if (finalStatus !== 'success') return;
+// Exported for the D1 integration tests (test/integration/money.integration.test.ts).
+export async function settlePaymentSuccess(env: Env, paymentId: number, finalStatus: string): Promise<void> {  if (finalStatus !== 'success') return;
   const claim = await env.DB.prepare(
     `UPDATE payments SET status = 'success', settled = 1, paid_at = datetime('now')
       WHERE id = ?1 AND settled = 0`,
@@ -7992,7 +7993,8 @@ async function logLipila(env: Env, kind: string, reference: string, phone: strin
   } catch { /* audit must never block money movement */ }
 }
 
-async function logAdminMoneyAction(env: Env, input: {
+// Exported for the D1 integration tests.
+export async function logAdminMoneyAction(env: Env, input: {
   action: string; actorPhone?: string | null; actorRole?: string | null;
   targetType: string; targetId: string | number; idempotencyKey?: string | null;
   request?: unknown; result?: unknown; ok?: boolean;
@@ -8012,7 +8014,8 @@ async function logAdminMoneyAction(env: Env, input: {
   } catch { return null; }
 }
 
-async function findAdminMoneyIdempotent(env: Env, action: string, targetId: string | number, idempotencyKey?: string | null): Promise<any | null> {
+// Exported for the D1 integration tests.
+export async function findAdminMoneyIdempotent(env: Env, action: string, targetId: string | number, idempotencyKey?: string | null): Promise<any | null> {
   const key = String(idempotencyKey ?? '').trim();
   if (!key) return null;
   try {

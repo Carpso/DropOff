@@ -1,5 +1,54 @@
 # AGENTS.md — DropOff repo guide for coding agents
 
+## 2026-12-22 (sixty-seventh pass) — moving tracker, real D1 integration tests, zero analyzer issues
+
+- **Rider map tracker "doesn't move" (owner report).** Root causes: the
+  Android GPS stream ran at the fused default ~5 s (plain `LocationSettings` has
+  no interval), the server ping was throttled to 20 s while the sender polls
+  every 12 s, and the camera snapped to the rider on every fix with a
+  4-step zoom ladder. The marker plumbing itself was fine.
+  Fixes:
+  - New pure `app/lib/data/tracker_motion.dart` (16 tests,
+    `tracker_motion_test.dart`): `lerpLatLng` / `interpolatedRider` /
+    `shouldSnapRider` (never animates a >500 m teleport), circular
+    `smoothedHeadingDeg`, `gpsHeadingOrFallback`, continuous `smoothZoomFor`
+    and `shouldFollowCamera`.
+  - `RiderMap` now GLIDES the pin between fixes (AnimationController,
+    duration = real fix gap, clamped 150–1500 ms) instead of teleporting, and
+    the camera follows the glide with the zoom preserved. A manual pan
+    releases the follow camera (`onPositionChanged` + `hasGesture`); the
+    recentre button re-engages it. New optional props `riderHeadingDeg`,
+    `riderStale` (the stale fade finally works) and `speedKmh`.
+  - Navigator: `AndroidSettings(intervalDuration: 1 s, distanceFilter: 2)` so
+    the stream is really 1 Hz; the watchdog re-fixes whenever the last fix is
+    >15 s old (it used to stop forever after the first fix); stream errors
+    show a banner and RESUBSCRIBE; `WidgetsBindingObserver` restarts on
+    resume; smoothed GPS heading feeds the vehicle nose.
+  - Rider queue: `distanceFilter` 12→5 m, moving ping 20 s→10 s, and the
+    throttle is advanced only AFTER a successful ping (a rejected ping used
+    to suppress the next attempt).
+  - Sender live map passes `riderStale`.
+- **The 4 skipped worker integration tests are now REAL and passing.**
+  `@cloudflare/vitest-pool-workers@0.12.21` (kept vitest 2.1.9) runs
+  `test/integration/money.integration.test.ts` in workerd against real D1:
+  `setup-db.ts` applies ALL `migrations/*.sql` (quote-aware `splitSql`, batched)
+  so the schema is never a hand-copied subset. Cases: duplicate webhook replay
+  settles once; cron/webhook race settles once; payout retry reuses the same
+  reference (partial unique index); admin idempotency key returns the same
+  audit/result. New `wrangler.test.toml` (D1 + nodejs_compat only) because the
+  production config's AI/email bindings cannot start locally; `vitest.config.ts`
+  excludes `test/integration/**` from the unit run. `npm test` = unit,
+  `npx vitest run --config vitest.integration.config.ts` = integration.
+  Exported (visibility only, no behavior change) `settlePaymentSuccess`,
+  `logAdminMoneyAction`, `findAdminMoneyIdempotent` for the tests.
+- **Analyzer: 0 issues** (was 6). Removed the dead `_showForegroundPushBanner`
+  (89 lines, no callers since pushes became the order card + inbox), fixed the
+  `finally` return, 2 brace lints, the unused cast, and WIRED the navigator's
+  `_error` into a visible amber banner (it was assigned on GPS failure and
+  never shown).
+- **Checks:** Flutter **112/112**, worker unit **48/48**, integration **4/4**,
+  `tsc --noEmit` clean, `flutter analyze` **No issues found**.
+
 ## 2026-12-22 (sixty-sixth pass) — Lenco-only gateway deployed
 
 - **Deploy (owner go-ahead):** `npx wrangler deploy` shipped the 2026-12-03

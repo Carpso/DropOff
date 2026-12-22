@@ -609,7 +609,10 @@ class _RiderQueueScreenState extends State<RiderQueueScreen> with WidgetsBinding
     if (!mounted) return;
     if (res.ok) {
       final riders = (res.body['riders'] as List?) ?? const [];
-      final names = riders.map((r) => '${(r as Map)['name'] ?? (r as Map)['phone'] ?? ''}').where((s) => s.isNotEmpty).toList();
+      final names = riders.map((r) {
+        final m = r as Map;
+        return '${m['name'] ?? m['phone'] ?? ''}';
+      }).where((s) => s.isNotEmpty).toList();
       final msg = names.isEmpty
           ? 'SOS sent. Help is on the way.'
           : 'SOS sent to ${names.length} rider${names.length == 1 ? '' : 's'} (push + SMS): ${names.join(', ')}.';
@@ -835,7 +838,9 @@ class _RiderQueueScreenState extends State<RiderQueueScreen> with WidgetsBinding
       }
       if (mounted && _gpsIssue != null) setState(() => _gpsIssue = null);
       _posSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 12),
+        // 5 m (was 12): the sender's map only ever moves when a fix is
+        // forwarded, so a coarse filter made the pin jump in long steps.
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
       ).listen(_onPosition);
       // Prime an immediate ping so a rider who just granted permission is
       // dispatchable right away instead of waiting for the first movement.
@@ -887,17 +892,17 @@ class _RiderQueueScreenState extends State<RiderQueueScreen> with WidgetsBinding
     // waiting for their FIRST order has an empty queue — if we stop pinging,
     // their last_seen_at goes stale and the algorithm can never pick them.
     final now = DateTime.now();
-    if (_lastPingAt != null && now.difference(_lastPingAt!).inSeconds < 20) return;
-    // A stationary rider still refreshes every 60 s. Distance filtering alone
-    // would let last_seen_at expire while they wait at the same spot.
+    // 10 s while moving (was 20 s): the sender's tracker polls every 12 s, so a
+    // 20 s server cadence left it frozen for whole polls. A stationary rider
+    // still refreshes every 60 s so last_seen_at never expires.
+    if (_lastPingAt != null && now.difference(_lastPingAt!).inSeconds < 10) return;
     final mustRefresh = _lastPingAt == null || now.difference(_lastPingAt!).inSeconds >= 60;
     if (!mustRefresh && _lastPingLat != null && _lastPingLng != null &&
         Geolocator.distanceBetween(_lastPingLat!, _lastPingLng!, pos.latitude, pos.longitude) < 30) {
       return;
     }
-    _lastPingAt = now;
-    _lastPingLat = pos.latitude;
-    _lastPingLng = pos.longitude;
+    // Advance the throttle only AFTER the ping succeeds (below): a rejected
+    // ping used to consume the slot and suppress the next attempt for 20 s.
     // Any collected stop still moving → on_route; otherwise available.
     final onRoute = batches.any((b) => (((b as Map<String, dynamic>)['stops'] as List?) ?? const [])
         .any((s) => _picked('${(s as Map<String, dynamic>)['status'] ?? ''}')));
@@ -912,6 +917,9 @@ class _RiderQueueScreenState extends State<RiderQueueScreen> with WidgetsBinding
       );
       if (!mounted) return;
       if (res.ok) {
+        _lastPingAt = now;
+        _lastPingLat = pos.latitude;
+        _lastPingLng = pos.longitude;
         _pinFailures = 0;
         if (_pinIssue != null) setState(() => _pinIssue = null);
         return;

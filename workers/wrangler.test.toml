@@ -1,0 +1,17 @@
+# Test-only Worker config for @cloudflare/vitest-pool-workers.
+#
+# The real wrangler.toml declares bindings that cannot start in a LOCAL test
+# runtime (Workers AI, send_email). Integration tests only need D1, so this
+# file mirrors the production worker's entry point and database binding and
+# nothing else. NEVER deploy with this file.
+name = "dropoff-api-test"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+# Required by @cloudflare/vitest-pool-workers.
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dropoff-db"
+database_id = "1100c702-d4c2-4114-8926-7e113350ad17"
+migrations_dir = "migrations"
