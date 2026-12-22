@@ -1,5 +1,38 @@
 # AGENTS.md — DropOff repo guide for coding agents
 
+## 2026-12-22 (sixty-fifth pass) — api.carpsosolutions.store stolen by Disciplined Trader; restored
+
+- **Incident (owner: "fix api health its down"):** `GET
+  https://api.carpsosolutions.store/health` returned 404 `{"error":"not_found"}`
+  (underscore) while the same path on `dropoff-api.…workers.dev` returned 200.
+  The custom domain had been reassigned to **`disciplined-trader-api`**: that
+  project's `workers/wrangler.toml` claimed `api.carpsosolutions.store` as a
+  `custom_domain` route and its deploy (~2026-12-21) took the hostname over —
+  `api.carpsosolutions.store/api/health` answered DT's `{status:"ok",…}`.
+  The Worker itself was never down; only the custom-domain binding was.
+- **Fix (no code deploy — live version stays `ef91023f…`, Lenco-only gateway
+  change still undeployed):** attached `api.disciplinedtrader.carpsosolutions.store`
+  → `disciplined-trader-api`, deleted DT's claim on `api.…`, attached
+  `api.carpsosolutions.store` → `dropoff-api` (Workers Domains API, same
+  `zone_id`/cert slot). Verified: custom `/health` + `/plans` + `/app/version`
+  200, workers.dev `/health` 200, DT `/api/health` 200 on its new host.
+- **DT side (same Cloudflare account):** DT `workers/wrangler.toml` +
+  `lib/core/config/env.dart` now default to
+  `api.disciplinedtrader.carpsosolutions.store` with a "never bare `api.`"
+  warning. DT web rebuild failed on a **pre-existing** firebase-messaging web
+  compile error (`PromiseJsImpl`/`handleThenable`, unrelated WIP), so the
+  known-good deployed bundle was URL-patched instead: live
+  `main.dart.js` string replaced (3 occurrences), service-worker md5 updated,
+  all 33 SW resources md5-verified, redeployed as `disciplined-trader-web`
+  `7d88340f…` (only main/SW changed). Old DT APK/web builds still point at the
+  old host until rebuilt.
+- **Rule for every Carpso project on this zone:** `api.carpsosolutions.store`
+  is DropOff's forever (since 2026-11-18). New projects MUST use their own
+  subdomain (e.g. `api.<project>.carpsosolutions.store`); a generic `api.`
+  custom domain in any other project's wrangler config will steal DropOff's
+  production API on deploy. Check `workers_domains_list` after any deploy
+  from another repo. tsc clean, gateway vitest 4/4.
+
 ## 2026-11-28 (sixty-fourth pass) — tracker self-test, pin alerts, billion-dollar consoles
 
 - **Tracker self-test:** `GET /admin/tracking-preview` (admin key) returns a
