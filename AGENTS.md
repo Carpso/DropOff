@@ -48,6 +48,13 @@
   never shown).
 - **Checks:** Flutter **112/112**, worker unit **48/48**, integration **4/4**,
   `tsc --noEmit` clean, `flutter analyze` **No issues found**.
+- **Release `0.6.5+115`** (owner: "build apk aab release and site and deploy"):
+  APK 72.9 MB (`dist/DropOff-0.6.5-release.apk`), AAB 55.6 MB
+  (`dist/DropOff-0.6.5-release.aab`), web deployed to `dropoff-web`
+  (https://794f7d8e.dropoff-web-9gk.pages.dev, live `main.dart.js` md5 matches
+  the local build on https://dropoff.carpsosolutions.store). Worker redeployed
+  `3473e816-c07c-4ef5-9d51-fb88b9862b5d` after the test-only exports; both API
+  hosts `/health` 200. Old 0.6.4 artifacts removed from `dist/`.
 
 ## 2026-12-22 (sixty-sixth pass) — Lenco-only gateway deployed
 
